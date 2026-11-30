@@ -71,6 +71,7 @@ foreach ($files as $filename) {
             $debug['membership'][] = $ext;
             // Add to PECL as a fallback
             $Membership['pecl'][$ext] = 1;
+	            break;
 		case 'bundledexternal':
 			$Membership['external'][$ext] = 1;
 			break;
