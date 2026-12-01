@@ -547,26 +547,64 @@ if ($ac["GENERATE"] != "no") {
     $ac["ONLYDIR"] = dirname(realpath($ac["GENERATE"]));
 }
 
-git_clean();    // Idempotent clean up
+checking("for temp/ being idempotent cleaned up");
+checkvalue(temp_clean() ? 'yes' : 'no');
+
 git_status();   // Show local repository status
 
-function git_clean()
+function temp_clean() : bool
 {
-    $dir = escapeshellarg( __DIR__ );
-    $cmd = "git -C $dir clean temp -fdx --quiet";
-    $ret = 0;
-    passthru( $cmd , $ret );
-    if ( $ret != 0 )
-    {
-        echo "doc-base/temp clean up FAILED.\n";
-        exit( 1 );
+    $temp = __DIR__ . '/temp';
+    if ( !is_dir($temp) || is_link($temp) ) {
+        return false;
     }
+
+    $failed = [];
+    try
+    {
+        $it = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator(
+                $temp,
+                FilesystemIterator::SKIP_DOTS,
+            ),
+            RecursiveIteratorIterator::CHILD_FIRST,
+        );
+
+        foreach ( $it as $path => $file )
+        {
+            if ( $it->getDepth() === 0 && $file->getFilename() === '.gitkeep' )
+                continue;
+            $ok = ( $file->isLink() || $file->isFile() )
+                ? @unlink($path) : @rmdir($path) ;
+            if ( !$ok )
+                $failed[] = $path;
+        }
+    }
+    catch (Throwable $e)
+    {
+        $failed[] = "{$temp} ({$e->getMessage()})";
+    }
+
+    global $ac;
+    if ( $failed && $ac['quiet'] != 'yes' )
+    {
+        echo "doc-base/temp clean up incomplete:\n";
+        foreach ( $failed as $p )
+            echo "  could not remove: $p\n";
+        echo "Build is not idempotent. Clean up temp/ manually and re-run.\n";
+    }
+
+    return $failed === [];
 }
 
 function git_status()
 {
     global $ac;
     if ( $ac['quiet'] == 'yes' )
+        return;
+
+    exec('git --version 2>&1' , $out , $ret);
+    if ( $ret !== 0 || empty($out) )
         return;
 
     $repos = array();
@@ -576,14 +614,19 @@ function git_status()
 
     $output = "";
     foreach ( $repos as $name => $path )
-    {
-        $path = escapeshellarg( $path );
-        $branch = trim( shell_exec( "git -C $path rev-parse --abbrev-ref HEAD" ));
-        $branch = $branch == "master" ? "" : " (branch $branch)";
-        $output .= str_pad( "$name:" , 10 );
-        $output .= rtrim( shell_exec( "git -C $path rev-parse HEAD" ) ?? "" ) . $branch . "\n";
-        $output .= rtrim( shell_exec( "git -C $path status -s") ?? "" ) . "\n";
-    }
+        if ( file_exists( $path . '/.git' ) )
+        {
+            $path = escapeshellarg( $path );
+            $branch = trim( (string) shell_exec( "git -C $path rev-parse --abbrev-ref HEAD" ) );
+            $branch = $branch == "master" ? "" : " (branch $branch)";
+            $output .= str_pad( "$name:" , 10 );
+            $output .= rtrim( (string) shell_exec( "git -C $path rev-parse HEAD" ) ) . $branch . "\n";
+            $output .= rtrim( (string) shell_exec( "git -C $path status -s" ) ) . "\n";
+        }
+
+    if ( $output === "" )
+        return;
+
     while( str_contains( $output , "\n\n" ) )
         $output = str_replace( "\n\n" , "\n" , $output );
     echo "\n" , trim( $output ) . "\n\n";
