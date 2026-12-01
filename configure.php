@@ -547,11 +547,90 @@ if ($ac["GENERATE"] != "no") {
     $ac["ONLYDIR"] = dirname(realpath($ac["GENERATE"]));
 }
 
+function is_with_git() : bool
+{
+    static $has;
+    return $has ??= exec('git --version 2>&1' , $out, $ret) && $ret === 0;
+}
+
+function temp_is_clean() : bool
+{
+    $dir = __DIR__ . '/temp';
+    if (!is_dir($dir) || is_link($dir)) {
+        return false;
+    }
+
+    $entries = @scandir($dir, SCANDIR_SORT_NONE);
+    if ($entries === false) {
+        return false;
+    }
+
+    $entries = array_values(array_diff($entries, ['.', '..']));
+
+    return count($entries) === 1 && str_starts_with($entries[0], '.');
+}
+
+function temp_clean() : bool
+{
+    $temp = __DIR__ . '/temp';
+    if (!is_dir($temp) || is_link($temp)) {
+        return false;
+    }
+
+    $failures = [];
+    try {
+        $it = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator(
+                $temp,
+                FilesystemIterator::SKIP_DOTS
+            ),
+            RecursiveIteratorIterator::CHILD_FIRST,
+        );
+
+        foreach ($it as $path => $file) {
+            $keep = $it->getDepth() === 0 && $file->getFilename() === '.gitkeep';
+            if ($keep) {
+                continue;
+            }
+
+            $ok = ($file->isLink() || $file->isFile()) ? @unlink($path) : @rmdir($path);
+            if ($ok === false) {
+                $failures[] = $path;
+            }
+        }
+    } catch (Throwable $e) {
+        $failures[] = "$temp ({$e->getMessage()})";
+    }
+
+    if (count($failures) === 0) {
+        return true;
+    }
+
+    global $ac;
+    if ($ac['quiet'] != 'yes') {
+        echo "doc-base/temp clean up incomplete:\n";
+        foreach ($failures as $string)
+            echo "  $string\n";
+        echo "Build is not idempotent. Clean up temp/ manually and re-run.\n";
+    }
+
+    return false;
+}
+
+checking("whether the user's system provides git");
+checkvalue(is_with_git() ? 'yes' : 'no (optional)');
+
+checking("for temp/ being idempotent cleaned up");
+checkvalue(temp_clean() ? 'yes' : 'no');
+
 git_clean();    // Idempotent clean up
 git_status();   // Show local repository status
 
 function git_clean()
 {
+    if ( temp_is_clean() )
+        return;
+
     $dir = escapeshellarg( __DIR__ );
     $cmd = "git -C $dir clean temp -fdx --quiet";
     $ret = 0;
@@ -565,6 +644,9 @@ function git_clean()
 
 function git_status()
 {
+    if ( ! is_with_git() )
+        return;
+
     global $ac;
     if ( $ac['quiet'] == 'yes' )
         return;
@@ -576,14 +658,19 @@ function git_status()
 
     $output = "";
     foreach ( $repos as $name => $path )
-    {
-        $path = escapeshellarg( $path );
-        $branch = trim( shell_exec( "git -C $path rev-parse --abbrev-ref HEAD" ));
-        $branch = $branch == "master" ? "" : " (branch $branch)";
-        $output .= str_pad( "$name:" , 10 );
-        $output .= rtrim( shell_exec( "git -C $path rev-parse HEAD" ) ?? "" ) . $branch . "\n";
-        $output .= rtrim( shell_exec( "git -C $path status -s") ?? "" ) . "\n";
-    }
+        if ( file_exists( "$path/.git" ) )
+        {
+            $path = escapeshellarg( $path );
+            $branch = trim( (string) shell_exec( "git -C $path rev-parse --abbrev-ref HEAD" ) );
+            $branch = $branch == "master" ? "" : " (branch $branch)";
+            $output .= str_pad( "$name:" , 10 );
+            $output .= rtrim( (string) shell_exec( "git -C $path rev-parse HEAD" ) ) . $branch . "\n";
+            $output .= rtrim( (string) shell_exec( "git -C $path status -s" ) ) . "\n";
+        }
+
+    if ( $output === "" )
+        return;
+
     while( str_contains( $output , "\n\n" ) )
         $output = str_replace( "\n\n" , "\n" , $output );
     echo "\n" , trim( $output ) . "\n\n";
