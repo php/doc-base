@@ -49,11 +49,28 @@ The necessary [configure.php][configure.php] script is distributed with the
 to do to validate changes is run configure.php:
 ```
 $ cd phpdoc
-$ php configure.php --with-lang={LANG}
+$ php doc-base/configure.php --with-lang={LANG}
 ```
 If your language is English you can omit the `with-lang` argument. When the above
-outputs something like `"All good. Saving .manual.xml… done."` then you know it validates.
+outputs something like `"All good. Saved temp/manual.xml"` then you know it validates.
 You can commit your changes now.
+
+### Checking a single file while editing
+
+After running `configure.php` for your language, you can check a page with
+`xmllint` using the generated entity declarations. From the `phpdoc` directory:
+
+```
+$ php doc-base/scripts/xml-check.php en/reference/strings/functions/strlen.xml
+```
+
+In Vim started from the same directory, run
+`:setlocal makeprg=php\ doc-base/scripts/xml-check.php` in the XML buffer,
+then `:make %` to check the saved file. Use `:copen` to see errors.
+
+This checks XML syntax and entity references, but not links or the DocBook
+schema. Rerun `configure.php` when you change entity declarations or switch
+languages, and always run it before committing.
 
 ## Commit changes
 If you have the appropriate access to the repository, you can commit your modified files.

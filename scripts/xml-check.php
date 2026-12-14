@@ -25,34 +25,41 @@ if (!isset($_SERVER["argv"][1])) {
 	exit();
 }
 
-$file = file_get_contents($_SERVER["argv"][1]);
-$xmllint = (isset($_SERVER["argv"][2]) ? $_SERVER["argv"][2] : "xmllint");
-$root = str_replace('\\', '/', dirname(__FILE__));
-$root = substr($root, 0, strrpos($root, '/'));
-$realpath = str_replace('\\', '/', realpath($_SERVER["argv"][1]));
-$example_filename = "$root/xml-check.xml";
-$rootpos = strlen($root) + 1;
-$language = substr($realpath, $rootpos, strpos($realpath, '/', $rootpos) - $rootpos);
-$header = preg_replace('~.*(<!DOCTYPE.*)<book.*~s', '\\1', file_get_contents("$root/manual.xml.in"));
-$header = str_replace(array('@srcdir@', '@LANGDIR@', "\n"), array('.', $language, ''), $header); // \n to preserve line numbers
-
-$file = preg_replace('~(<?xml[^>]*>)(.*)~s', "\\1$header<book>" . (!preg_match("~<chapter|<reference|<appendix~", $file) ? "<chapter id='example'><title>Example</title>\\2\n</chapter>" : "\\2") . "\n</book>\n", $file);
-$fp = fopen($example_filename, "wb");
-fwrite($fp, $file);
-fclose($fp);
-
-passthru("XMLLINT_INDENT=' ' $xmllint --noent --noout --encode UTF-8 --format --valid $example_filename 2> $example_filename.out"); // xmllint outputs to stderr which is not catched by shell_exec, 2> &1 doesn't work on Windows
-$errors = file_get_contents("$example_filename.out");
-$errors = preg_replace("~.*validity error : IDREF attribute linkend references an unknown ID.*\n.*\n.*\n~", "", $errors);
-$errors = str_replace($example_filename, $_SERVER["argv"][1], $errors);
-
-if (empty($errors)) {
-	echo "Success: Your file passed this XML check, do consider running 'make test' as well.\n";
-} else {
-	echo "Errors: The following XML error exist:\n";
-	echo $errors;
+$filename = $_SERVER["argv"][1];
+$xml = file_get_contents($filename);
+if ($xml === false) {
+	exit(1);
 }
 
-//~ unlink("$example_filename");
-unlink("$example_filename.out");
-?>
+$base = dirname(__DIR__, 2) . '/en';
+if (!is_readable("$base/temp/conf.dtd")) {
+	fwrite(STDERR, "Run php doc-base/configure.php for your language first.\n");
+	exit(1);
+}
+
+// Use the manual's entity declarations without changing source line numbers.
+preg_match('/^(?:\xEF\xBB\xBF)?(?:<\?xml\s.*?\?>)?/s', $xml, $declaration);
+$xml = substr_replace($xml, '<!DOCTYPE PHPDOC SYSTEM "temp/conf.dtd">', strlen($declaration[0]), 0);
+
+$input = tmpfile();
+fwrite($input, $xml);
+rewind($input);
+$xmllint = $_SERVER["argv"][2] ?? "xmllint";
+$process = proc_open(
+	[$xmllint, '--nonet', '--loaddtd', '--noout', '-'],
+	[$input, STDOUT, ['pipe', 'w']],
+	$pipes,
+	$base
+);
+if (!$process) {
+	exit(1);
+}
+$errors = stream_get_contents($pipes[2]);
+fclose($pipes[2]);
+$status = proc_close($process);
+
+// xmllint can report undeclared entities without a non-zero exit status.
+if ($errors !== '' || $status !== 0) {
+	fwrite(STDERR, str_replace('-:', "$filename:", $errors));
+	exit(1);
+}
